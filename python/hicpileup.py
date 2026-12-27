@@ -169,6 +169,60 @@ def pileup_cooler(
     )
 
 
+def pileup_cooler_stream(
+    uri,
+    chromosome,
+    pairs,
+    half_window,
+    balance=False,
+    expected=None,
+    *,
+    min_diag=None,
+    threads=1,
+):
+    """Fetch one bounded window at a time; memory is not a process-wide limit."""
+    import cooler
+
+    clr = uri if isinstance(uri, cooler.Cooler) else cooler.Cooler(uri)
+    n = int(clr.extent(chromosome)[1] - clr.extent(chromosome)[0])
+    base = int(clr.extent(chromosome)[0])
+    pairs = np.asarray(pairs)
+    if pairs.ndim != 2 or pairs.shape[1] != 2 or pairs.dtype.kind not in "iu":
+        raise ValueError("pairs must be integer (N,2)")
+    if np.any(pairs < 0) or np.any(pairs >= n) or half_window < 0:
+        raise ValueError("invalid pair or window")
+    if threads != 1:
+        raise ValueError("streaming currently supports threads=1")
+    if expected is not None and np.asarray(expected).shape != (n,):
+        raise ValueError("expected must have one value per bin distance")
+    weights = (
+        clr.bins().fetch(chromosome)["weight"].to_numpy() if balance else np.ones(n)
+    )
+    w = 2 * half_window + 1
+    sums, counts = np.zeros((w, w)), np.zeros((w, w), dtype=np.uint64)
+    selector = clr.matrix(balance=False, sparse=False)
+    for x, y in pairs:
+        r0, r1 = max(0, x - half_window), min(n, x + half_window + 1)
+        c0, c1 = max(0, y - half_window), min(n, y + half_window + 1)
+        a = selector[base + r0 : base + r1, base + c0 : base + c1].astype(float)
+        rows, cols = np.arange(r0, r1), np.arange(c0, c1)
+        a *= weights[rows, None] * weights[None, cols]
+        delta = cols[None, :] - rows[:, None]
+        if min_diag is not None:
+            a[delta < min_diag] = np.nan
+        if expected is not None:
+            e = np.asarray(expected)[np.abs(delta)]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                a = np.where(np.isfinite(e) & (e > 0), a / e, np.nan)
+        valid = np.isfinite(a)
+        ri, ci = r0 - (x - half_window), c0 - (y - half_window)
+        region = np.s_[ri : ri + r1 - r0, ci : ci + c1 - c0]
+        sums[region] += np.where(valid, a, 0)
+        counts[region] += valid
+    mean = np.divide(sums, counts, out=np.full_like(sums, np.nan), where=counts > 0)
+    return mean, counts
+
+
 def pileup(
     contact_map,
     features,
@@ -177,10 +231,13 @@ def pileup(
     expected=None,
     threads=1,
     min_diag=None,
+    backend="chromosome",
 ):
     """Fixed-bin cis BEDPE. O/E expects balanced.avg by chromosome and dist."""
     import cooler, pandas as pd
 
+    if backend not in ("chromosome", "stream"):
+        raise ValueError("unknown backend")
     c = cooler.Cooler(str(contact_map))
     res = c.binsize
     if not res or flank < 0 or flank % res:
@@ -228,7 +285,7 @@ def pileup(
                 .reindex(range((sizes[chrom] + res - 1) // res))
                 .to_numpy()
             )
-        m, n = pileup_cooler(
+        m, n = (pileup_cooler_stream if backend == "stream" else pileup_cooler)(
             c,
             chrom,
             pairs,
@@ -254,6 +311,7 @@ def pileup(
         normalization=normalization,
         min_diag=str(min_diag),
         threads=threads,
+        backend=backend,
     )
 
 
@@ -269,11 +327,19 @@ def main():
     p.add_argument("--expected")
     p.add_argument("--min-diag", type=int)
     p.add_argument("--threads", type=int, default=1)
+    p.add_argument("--backend", choices=["chromosome", "stream"], default="chromosome")
     a = p.parse_args()
     np.savez(
         a.output,
         **pileup(
-            a.cool, a.bedpe, a.flank, a.normalization, a.expected, a.threads, a.min_diag
+            a.cool,
+            a.bedpe,
+            a.flank,
+            a.normalization,
+            a.expected,
+            a.threads,
+            a.min_diag,
+            a.backend,
         ),
     )
 

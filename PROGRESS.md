@@ -29,3 +29,6 @@ The two unweighted Scc1 maps are tested with the repository's CH12_loops_Rao.bed
 | KO | rust | 3331 | 0.3729 | 118.8 | 0 |
 | KO | coolpuppy | 3331 | 1.3859 | 286.8 | 0 |
 | KO | cooltools | 3331 | 1.3652 | 294.1 | 0 |
+
+## Version 0.1.2
+Added experimental per-window Cooler I/O, available via --backend stream. Eight unittest methods pass on the installed Linux wheel, covering masks, boundaries, duplicate pairs, weights and expected. For Scc1-control 10kb with the 3,331 public anchors and flank 100kb, separate processes, one un-warmed run each, stream returned identical counts and means within rtol 1e-10 compared to chromosome backend. Chromosome 0.710 seconds, peak RSS 112.1 MiB; stream 38.683 seconds, peak RSS 110.6 MiB. This data set is too small to demonstrate memory benefit. The 54x slowdown makes this implementation unsuitable for throughput-sensitive workloads. It does not provide a strict total process memory budget, does not bound loaded BEDPE or expected, and uses Python/Numpy rather than the Rust core for per-window work. No parallel stream. It is an exploratory implementation, not a completed optimized block engine. Future work should batch spatially nearby windows and track I/O buffer allocation, plus test high-depth data.

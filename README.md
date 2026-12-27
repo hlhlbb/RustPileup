@@ -33,3 +33,6 @@ See PROGRESS.md for results and limitations. This experimental build has no publ
 
 ## 10 kb cross-tool check (0.1.1)
 Run `python benchmarks/fetch.py` then `python benchmarks/real.py` from the source root after installing the wheel and both reference packages. The fetcher checks SHA-256 for three public example files at a pinned Open2C Coolpuppy commit. Data are not bundled. See PROGRESS.md for scope. The older paired.json is the 0.1.0 baseline on 1 Mb data.
+
+## Experimental window-by-window backend
+The optional `--backend stream` reads one window at a time through Python Cooler, without materializing a chromosome matrix. It supports raw, multiplicative weights, and a supplied expected vector. Use one thread. This is not a hard process memory cap: the BEDPE, expected, weights, HDF5 cache and one dense window remain in memory. It currently makes many HDF5 calls and can be much slower. Default remains chromosome. Do not claim bounded total RSS.

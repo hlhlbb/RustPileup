@@ -114,3 +114,33 @@ class TestCooler(unittest.TestCase):
                     x, y = pileup_csr(full, pairs, 2, [1, 2, 3, 4], min_diag=k)
                     np.testing.assert_allclose(m, x, equal_nan=True)
                     np.testing.assert_array_equal(n, y)
+
+    def test_stream_vs_full(self):
+        from hicpileup import pileup_cooler_stream
+
+        with tempfile.TemporaryDirectory() as d:
+            p = str(Path(d) / "stream.cool")
+            bins = pd.DataFrame(
+                dict(
+                    chrom=["a"] * 5,
+                    start=np.arange(5) * 10,
+                    end=np.arange(1, 6) * 10,
+                    weight=[1.0, 2.0, np.nan, 3.0, 1.0],
+                )
+            )
+            i, j = np.triu_indices(5)
+            pixels = pd.DataFrame(dict(bin1_id=i, bin2_id=j, count=np.arange(len(i))))
+            cooler.create_cooler(p, bins, pixels, ordered=True)
+            pairs = np.array([[0, 0], [1, 4], [4, 1], [4, 4], [1, 4]])
+            expected = np.array([1, 2, 0, 3, 4.0])
+            for mask in [None, 0, 2, -1]:
+                for balanced in [False, True]:
+                    for e in [None, expected]:
+                        a, b = pileup_cooler(
+                            p, "a", pairs, 2, balanced, e, min_diag=mask
+                        )
+                        c, f = pileup_cooler_stream(
+                            p, "a", pairs, 2, balanced, e, min_diag=mask
+                        )
+                        np.testing.assert_allclose(a, c, equal_nan=True)
+                        np.testing.assert_array_equal(b, f)
