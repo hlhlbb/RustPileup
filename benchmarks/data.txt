@@ -1,0 +1,2 @@
+Source: https://raw.githubusercontent.com/open2c/cooltools/master/tests/data/CN.mm9.1000kb.cool
+4e21d72ba12c401dfd03ebd575ef897d65c5d2f209747dd61ac3fb3dbfd7e817  data/CN.mm9.1000kb.cool

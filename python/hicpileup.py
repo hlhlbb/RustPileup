@@ -1,0 +1,262 @@
+"""Experimental single-chromosome CSR pileup."""
+
+from pathlib import Path
+import ctypes, sys
+import numpy as np
+from scipy.sparse import issparse
+
+name = "libhic_pileup.dylib" if sys.platform == "darwin" else "libhic_pileup.so"
+import sysconfig
+
+local = (
+    Path(__file__)
+    .resolve()
+    .with_name("_hic_kernel" + sysconfig.get_config_var("EXT_SUFFIX"))
+)
+lib = ctypes.CDLL(
+    str(
+        local
+        if local.exists()
+        else Path(__file__).resolve().parents[1] / "target" / "release" / name
+    )
+)
+f = lib.pileup_csr
+f.argtypes = (
+    [ctypes.c_void_p] * 6
+    + [ctypes.c_size_t] * 5
+    + [ctypes.c_int64]
+    + [ctypes.c_void_p] * 2
+)
+f.restype = ctypes.c_int
+
+
+def pileup_csr(
+    matrix, pairs, half_window, weights=None, expected=None, *, min_diag=None, threads=1
+):
+    if (
+        not issparse(matrix)
+        or matrix.format != "csr"
+        or matrix.shape[0] != matrix.shape[1]
+    ):
+        raise ValueError("matrix must be square CSR")
+    if matrix.shape[0] > np.iinfo(np.int32).max:
+        raise ValueError("matrix too large for int32 indices")
+    if not isinstance(half_window, int) or half_window < 0:
+        raise ValueError("half_window must be nonnegative integer")
+    pairs = np.asarray(pairs)
+    if pairs.ndim != 2 or pairs.shape[1] != 2 or pairs.dtype.kind not in "iu":
+        raise ValueError("pairs must be integer (N,2)")
+    if pairs.size and (np.any(pairs < 0) or np.any(pairs >= matrix.shape[0])):
+        raise ValueError("anchor out of bounds")
+    if not len(pairs):
+        raise ValueError("no pairs")
+    if type(threads) is not int or not 1 <= threads <= 256:
+        raise ValueError("invalid threads")
+    if min_diag is None:
+        min_diag = -(2**31)
+    if not isinstance(min_diag, (int, np.integer)) or not -(2**31) <= min_diag < 2**31:
+        raise ValueError("invalid min_diag")
+    if matrix.dtype.kind not in "fiu":
+        raise TypeError("real matrix required")
+    matrix = matrix.astype(np.float64, copy=True)
+    matrix.check_format(full_check=True)
+    matrix.sum_duplicates()
+    matrix.sort_indices()
+    n = matrix.shape[0]
+    ptr = np.require(matrix.indptr, dtype=np.int64, requirements=["C", "A"])
+    ix = np.require(matrix.indices, dtype=np.int32, requirements=["C", "A"])
+    val = np.require(matrix.data, dtype=np.float64, requirements=["C", "A"])
+    pairs = np.require(pairs, dtype=np.int64, requirements=["C", "A"])
+    if weights is None:
+        weights = np.ones(n)
+    weights = np.require(weights, dtype=np.float64, requirements=["C", "A"])
+    if weights.shape != (n,):
+        raise ValueError("weights length must equal number of bins")
+    use_expected = expected is not None
+    if expected is None:
+        expected = np.ones(n)
+    expected = np.require(expected, dtype=np.float64, requirements=["C", "A"])
+    if expected.shape != (n,):
+        raise ValueError("expected must have one value per bin distance")
+    w = 2 * half_window + 1
+
+    def work(chunk):
+        sums = np.zeros((w, w))
+        counts = np.zeros((w, w), dtype=np.uint64)
+        code = f(
+            ptr.ctypes.data,
+            ix.ctypes.data,
+            val.ctypes.data,
+            chunk.ctypes.data,
+            weights.ctypes.data,
+            expected.ctypes.data,
+            n,
+            len(val),
+            len(chunk),
+            half_window,
+            int(use_expected),
+            min_diag,
+            sums.ctypes.data,
+            counts.ctypes.data,
+        )
+        if code:
+            raise ValueError(f"invalid input, Rust error {code}")
+        return sums, counts
+
+    if threads == 1:
+        sums, counts = work(pairs)
+    else:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(threads) as pool:
+            results = pool.map(work, np.array_split(pairs, min(threads, len(pairs))))
+            sums, counts = next(results)
+            for s, c in results:
+                sums += s
+                counts += c
+    mean = np.full_like(sums, np.nan)
+    np.divide(sums, counts, out=mean, where=counts > 0)
+    return mean, counts
+
+
+def pileup_cooler(
+    uri,
+    chromosome,
+    pairs,
+    half_window,
+    balance=False,
+    expected=None,
+    *,
+    min_diag=None,
+    threads=1,
+):
+    """Read one chromosome into memory using cooler. Pairs are chromosome-local bin indices.
+    Multiplicative 'weight' is supported; expected must match raw/balanced mode.
+    """
+    import cooler
+
+    clr = cooler.Cooler(uri)
+    matrix = clr.matrix(balance=False, sparse=True).fetch(chromosome).tocsr()
+    weights = clr.bins().fetch(chromosome)["weight"].to_numpy() if balance else None
+    return pileup_csr(
+        matrix,
+        pairs,
+        half_window,
+        weights,
+        expected,
+        min_diag=min_diag,
+        threads=threads,
+    )
+
+
+def pileup(
+    contact_map,
+    features,
+    flank,
+    normalization="raw",
+    expected=None,
+    threads=1,
+    min_diag=None,
+):
+    """Fixed-bin cis BEDPE. O/E expects balanced.avg by chromosome and dist."""
+    import cooler, pandas as pd
+
+    c = cooler.Cooler(str(contact_map))
+    res = c.binsize
+    if not res or flank < 0 or flank % res:
+        raise ValueError("fixed bins and aligned flank required")
+    if normalization not in ("raw", "balanced", "oe") or (normalization == "oe") != (
+        expected is not None
+    ):
+        raise ValueError("supply expected only and always for oe")
+    table = pd.read_csv(expected, sep="\t") if expected is not None else None
+    df = pd.read_csv(
+        features,
+        sep="\t",
+        header=None,
+        comment="#",
+        usecols=range(6),
+        dtype={0: str, 3: str},
+        keep_default_na=False,
+    )
+    sizes = c.chromsizes.to_dict()
+    for col in (0, 3):
+        if not df[col].isin(sizes).all():
+            raise ValueError("unknown chromosome")
+        a, b = df[col + 1], df[col + 2]
+        if (
+            a.dtype.kind != "i"
+            or b.dtype.kind != "i"
+            or ((a < 0) | (b <= a) | (b > df[col].map(sizes))).any()
+        ):
+            raise ValueError("invalid BEDPE coordinates")
+    cis = df[df[0] == df[3]]
+    if cis.empty:
+        raise ValueError("no cis pairs")
+    total = None
+    for chrom, part in cis.groupby(0, sort=True):
+        pairs = np.column_stack(
+            [(part[i] + (part[i + 1] - part[i]) // 2) // res for i in (1, 4)]
+        )
+        e = None
+        if table is not None:
+            sub = table[(table.region1 == chrom) & (table.region2 == chrom)]
+            if sub.empty or sub.dist.duplicated().any():
+                raise ValueError("expected needs one series per chromosome")
+            e = (
+                sub.set_index("dist")["balanced.avg"]
+                .reindex(range((sizes[chrom] + res - 1) // res))
+                .to_numpy()
+            )
+        m, n = pileup_cooler(
+            contact_map,
+            chrom,
+            pairs,
+            int(flank // res),
+            normalization != "raw",
+            e,
+            min_diag=min_diag,
+            threads=threads,
+        )
+        if total is None:
+            total = np.zeros_like(m)
+            counts = np.zeros_like(n)
+        total += np.where(n, m, 0) * n
+        counts += n
+    mean = np.divide(total, counts, out=np.full_like(total, np.nan), where=counts > 0)
+    return dict(
+        mean=mean,
+        valid_counts=counts,
+        n_pairs=len(cis),
+        skipped_trans=len(df) - len(cis),
+        resolution=int(res),
+        flank=flank,
+        normalization=normalization,
+        min_diag=str(min_diag),
+        threads=threads,
+    )
+
+
+def main():
+    import argparse
+
+    p = argparse.ArgumentParser()
+    p.add_argument("cool")
+    p.add_argument("bedpe")
+    p.add_argument("output")
+    p.add_argument("--flank", type=int, required=True)
+    p.add_argument("--normalization", choices=["raw", "balanced", "oe"], default="raw")
+    p.add_argument("--expected")
+    p.add_argument("--min-diag", type=int)
+    p.add_argument("--threads", type=int, default=1)
+    a = p.parse_args()
+    np.savez(
+        a.output,
+        **pileup(
+            a.cool, a.bedpe, a.flank, a.normalization, a.expected, a.threads, a.min_diag
+        ),
+    )
+
+
+if __name__ == "__main__":
+    main()

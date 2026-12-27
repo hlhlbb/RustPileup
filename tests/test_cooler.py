@@ -1,0 +1,85 @@
+import unittest, tempfile
+from pathlib import Path
+import numpy as np, pandas as pd, cooler, cooltools
+from hicpileup import pileup_cooler
+
+
+class TestCooler(unittest.TestCase):
+    def test_against_cooltools(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = str(Path(d) / "small.cool")
+            n = 12
+            res = 1000
+            bins = pd.DataFrame(
+                {
+                    "chrom": ["chr1"] * n,
+                    "start": np.arange(n) * res,
+                    "end": np.arange(1, n + 1) * res,
+                    "weight": np.linspace(0.5, 1.5, n),
+                }
+            )
+            rng = np.random.default_rng(32)
+            i, j = np.triu_indices(n)
+            values = rng.integers(0, 8, len(i))
+            sel = values != 0
+            pixels = pd.DataFrame(
+                {"bin1_id": i[sel], "bin2_id": j[sel], "count": values[sel]}
+            )
+            cooler.create_cooler(p, bins, pixels, ordered=True)
+            pairs = np.array([[2, 6], [3, 8], [4, 10]])
+            features = pd.DataFrame(
+                {
+                    "chrom1": "chr1",
+                    "start1": pairs[:, 0] * res,
+                    "end1": (pairs[:, 0] + 1) * res,
+                    "chrom2": "chr1",
+                    "start2": pairs[:, 1] * res,
+                    "end2": (pairs[:, 1] + 1) * res,
+                }
+            )
+            clr = cooler.Cooler(p)
+            for balance in [False, True]:
+                ours, counts = pileup_cooler(p, "chr1", pairs, 1, balance=balance)
+                stack = cooltools.pileup(
+                    clr,
+                    features,
+                    flank=res,
+                    min_diag=0,
+                    clr_weight_name="weight" if balance else None,
+                )
+                reference = np.nanmean(stack, axis=0)
+                np.testing.assert_allclose(
+                    ours, reference, rtol=1e-12, atol=1e-12, equal_nan=True
+                )
+                np.testing.assert_array_equal(counts, np.isfinite(stack).sum(axis=0))
+
+    def test_multichrom_mcool(self):
+        from hicpileup import pileup
+
+        with tempfile.TemporaryDirectory() as d:
+            uri = str(Path(d) / "demo.mcool") + "::/resolutions/10"
+            bins = pd.DataFrame(
+                dict(
+                    chrom=["a"] * 3 + ["b"] * 3,
+                    start=[0, 10, 20] * 2,
+                    end=[10, 20, 30] * 2,
+                    weight=np.ones(6),
+                )
+            )
+            pixels = pd.DataFrame(
+                dict(bin1_id=[0, 1, 3], bin2_id=[2, 2, 5], count=[3, 6, 12])
+            )
+            cooler.create_cooler(uri, bins, pixels, ordered=True)
+            bed = Path(d) / "x.bedpe"
+            bed.write_text(
+                "a\t0\t10\ta\t20\t30\na\t0\t10\ta\t20\t30\nb\t0\t10\tb\t20\t30\na\t0\t10\tb\t20\t30\n"
+            )
+            result = pileup(uri, bed, 10, threads=2, min_diag=2)
+            self.assertEqual(result["skipped_trans"], 1)
+            self.assertEqual(result["mean"][1, 1], 6)
+            self.assertEqual(result["valid_counts"].sum(), 3)
+            exp = Path(d) / "exp.tsv"
+            exp.write_text(
+                "region1\tregion2\tdist\tbalanced.avg\na\ta\t2\t3\nb\tb\t2\t6\n"
+            )
+            self.assertAlmostEqual(pileup(uri, bed, 0, "oe", exp)["mean"][0, 0], 4 / 3)
