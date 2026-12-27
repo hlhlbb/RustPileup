@@ -179,7 +179,7 @@ def pileup_cooler_stream(
     *,
     min_diag=None,
     threads=1,
-    tile_bins=256, cache_bytes=32*1024*1024,
+    tile_bins=256, cache_bytes=32*1024*1024, sort_pairs=True,
 ):
     """Fetch one bounded window at a time; memory is not a process-wide limit."""
     import cooler
@@ -222,6 +222,11 @@ def pileup_cooler_stream(
             cache[key]=arr
             used+=arr.nbytes
         return arr
+    # Group neighboring windows to improve locality; duplicate pairs are retained.
+    # Stable sort yields reproducible summation for a fixed input.
+    if sort_pairs:
+        order = np.lexsort((pairs[:, 1], pairs[:, 0] // tile_bins))
+        pairs = pairs[order]
     for x, y in pairs:
         r0, r1 = max(0, x - half_window), min(n, x + half_window + 1)
         c0, c1 = max(0, y - half_window), min(n, y + half_window + 1)

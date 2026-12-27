@@ -144,3 +144,9 @@ class TestCooler(unittest.TestCase):
                         )
                         np.testing.assert_allclose(a, c, equal_nan=True)
                         np.testing.assert_array_equal(b, f)
+                        unsorted, un_counts = pileup_cooler_stream(
+                            p, "a", pairs, 2, balanced, e, min_diag=mask,
+                            tile_bins=2, cache_bytes=32, sort_pairs=False,
+                        )
+                        np.testing.assert_allclose(unsorted, c, equal_nan=True)
+                        np.testing.assert_array_equal(un_counts, f)
