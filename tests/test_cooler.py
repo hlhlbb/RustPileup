@@ -83,3 +83,34 @@ class TestCooler(unittest.TestCase):
                 "region1\tregion2\tdist\tbalanced.avg\na\ta\t2\t3\nb\tb\t2\t6\n"
             )
             self.assertAlmostEqual(pileup(uri, bed, 0, "oe", exp)["mean"][0, 0], 4 / 3)
+
+    def test_upper_reader_filters_trans(self):
+        from hicpileup import pileup_csr
+
+        with tempfile.TemporaryDirectory() as d:
+            p = str(Path(d) / "trans.cool")
+            bins = pd.DataFrame(
+                dict(
+                    chrom=["a"] * 4 + ["b"] * 4,
+                    start=[0, 10, 20, 30] * 2,
+                    end=[10, 20, 30, 40] * 2,
+                    weight=[1, 2, 3, 4] * 2,
+                )
+            )
+            pixels = pd.DataFrame(
+                dict(
+                    bin1_id=[0, 0, 1, 1, 4, 5],
+                    bin2_id=[2, 5, 2, 6, 7, 6],
+                    count=[4, 55, 2, 33, 7, 8],
+                )
+            )
+            cooler.create_cooler(p, bins, pixels, ordered=True)
+            c = cooler.Cooler(p)
+            for chrom in ["a", "b"]:
+                full = c.matrix(balance=False, sparse=True).fetch(chrom).tocsr()
+                for k in [-1, 0, 2]:
+                    pairs = [[0, 2], [2, 1], [1, 3]]
+                    m, n = pileup_cooler(p, chrom, pairs, 2, True, min_diag=k)
+                    x, y = pileup_csr(full, pairs, 2, [1, 2, 3, 4], min_diag=k)
+                    np.testing.assert_allclose(m, x, equal_nan=True)
+                    np.testing.assert_array_equal(n, y)

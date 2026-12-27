@@ -135,8 +135,28 @@ def pileup_cooler(
     """
     import cooler
 
-    clr = cooler.Cooler(uri)
-    matrix = clr.matrix(balance=False, sparse=True).fetch(chromosome).tocsr()
+    clr = uri if isinstance(uri, cooler.Cooler) else cooler.Cooler(uri)
+    # For a signed nonnegative cutoff the kernel never queries the lower triangle.
+    # Read contiguous rows once and remove contacts outside this chromosome.
+    if min_diag is not None and min_diag >= 0 and clr.storage_mode == "symmetric-upper":
+        from scipy.sparse import csr_matrix
+
+        lo, hi = map(int, clr.extent(chromosome))
+        with clr.open() as group:
+            ptr = group["indexes/bin1_offset"][lo : hi + 1].astype(np.int64)
+            sl = slice(int(ptr[0]), int(ptr[-1]))
+            cols = group["pixels/bin2_id"][sl].astype(np.int64) - lo
+            vals = group["pixels/count"][sl]
+        ptr -= ptr[0]
+        keep = (cols >= 0) & (cols < hi - lo)
+        offset = np.empty(len(cols) + 1, dtype=np.int64)
+        offset[0] = 0
+        np.cumsum(keep, out=offset[1:])
+        matrix = csr_matrix(
+            (vals[keep], cols[keep], offset[ptr]), shape=(hi - lo, hi - lo)
+        )
+    else:
+        matrix = clr.matrix(balance=False, sparse=True).fetch(chromosome).tocsr()
     weights = clr.bins().fetch(chromosome)["weight"].to_numpy() if balance else None
     return pileup_csr(
         matrix,
@@ -209,7 +229,7 @@ def pileup(
                 .to_numpy()
             )
         m, n = pileup_cooler(
-            contact_map,
+            c,
             chrom,
             pairs,
             int(flank // res),

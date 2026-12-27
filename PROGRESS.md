@@ -14,3 +14,18 @@ Linux x86-64 Python 3.12. Cooltools repository CN.mm9.1000kb.cool fixture, chr1,
 | Cooltools 0.7.1 | 1.2532 | 362.1 |
 
 Maximum mean error across methods under 3.3e-17. Coolpuppy comparison checks total windows and mean only. Differences include framework overhead. The small contact map fits in cache and anchors repeat. Do not extrapolate to high resolution. No verified experimental loop calls yet. Next priority is benchmarking large, independently sourced high-resolution chromosomes, especially I/O and peak memory. Whole-chromosome CSR copies and per-worker validation may limit scaling. No block streaming or bounded memory guarantee. Python package uses ctypes and a setuptools Cargo build. No remote CI or macOS testing.
+
+## Version 0.1.1
+The previous timings above describe v0.1.0. The new signed nonnegative min_diag path reuses the Cooler handle and reads contiguous HDF5 pixel rows by bin1 offsets. It removes trans entries, rebuilds the CSR offsets and avoids lower triangle expansion. Whole chromosome rows including trans contacts still enter memory temporarily. Use --min-diag 2 when appropriate for the analysis. This changes the mask, so do not enable it for speed if lower-triangle values are required.
+
+Public fixture source: https://github.com/open2c/coolpuppy/tree/e7b8bb832b4e924869ff94e2f4ae180812e04460/docs/source/Examples
+The two unweighted Scc1 maps are tested with the repository's CH12_loops_Rao.bed. These are external anchors, not loop calls derived from either input. No biological claim is made. No matched GM12878 or 5 kb test. All three methods read the full BEDPE and map from a warm filesystem each call, derive 21 x 21 raw means with signed min_diag 2 and no background correction, and return an in-memory matrix. Each process warms up once, times three single-worker calls and records process peak RSS including import overhead. Independent runs on a shared Linux host can vary. Timings exclude package import and writing results. Cooltools materializes a stack. All seven installed-wheel tests passed including trans filtering and fallback for signed negative cutoffs. The older baseline.log is an exploratory control run before the read optimization.
+
+| Case | Tool | Pairs | Median seconds | Peak MiB | Max error |
+|---|---|---:|---:|---:|---:|
+| control | rust | 3331 | 0.2670 | 113.2 | 0 |
+| control | coolpuppy | 3331 | 1.5615 | 276.4 | 0 |
+| control | cooltools | 3331 | 1.3929 | 293.2 | 0 |
+| KO | rust | 3331 | 0.3729 | 118.8 | 0 |
+| KO | coolpuppy | 3331 | 1.3859 | 286.8 | 0 |
+| KO | cooltools | 3331 | 1.3652 | 294.1 | 0 |

@@ -1,6 +1,6 @@
-# RustPileup 0.1.0
+# RustPileup 0.1.1
 
-Fixed-window cis contact aggregation. The Python Cooler adapter loads one full sparse chromosome at a time. The Rust core searches each CSR row once per window then scans the interval. Python threads call the shared library via ctypes with private accumulators. The output retains the mean and per-pixel valid counts. No stack of individual windows is saved.
+Fixed-window cis contact aggregation. The Python adapter reads one chromosome at a time. Explicit min_diag >= 0 selects indexed upper-triangle reads for symmetric-upper files. Other cases materialize both triangles. The Rust core searches each CSR row once per window then scans the interval. Python threads call the shared library via ctypes with private accumulators. The output retains the mean and per-pixel valid counts. No stack of individual windows is saved.
 
 ## Installation
 Use Python 3.10+ with Rust stable and Cargo on PATH. From the source directory run `python -m pip install .`. The bundled wheel is tested on Linux x86-64 CPython 3.12 only. Other platforms need a source build. Windows is unsupported.
@@ -30,3 +30,6 @@ python benchmarks/compare_cooltools.py data/CN.mm9.1000kb.cool
 python benchmarks/paired.py
 ```
 See PROGRESS.md for results and limitations. This experimental build has no public release.
+
+## 10 kb cross-tool check (0.1.1)
+Run `python benchmarks/fetch.py` then `python benchmarks/real.py` from the source root after installing the wheel and both reference packages. The fetcher checks SHA-256 for three public example files at a pinned Open2C Coolpuppy commit. Data are not bundled. See PROGRESS.md for scope. The older paired.json is the 0.1.0 baseline on 1 Mb data.
