@@ -140,7 +140,7 @@ class TestCooler(unittest.TestCase):
                             p, "a", pairs, 2, balanced, e, min_diag=mask
                         )
                         c, f = pileup_cooler_stream(
-                            p, "a", pairs, 2, balanced, e, min_diag=mask
+                            p, "a", pairs, 2, balanced, e, min_diag=mask, tile_bins=2, cache_bytes=32
                         )
                         np.testing.assert_allclose(a, c, equal_nan=True)
                         np.testing.assert_array_equal(b, f)

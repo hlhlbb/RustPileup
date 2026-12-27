@@ -179,6 +179,7 @@ def pileup_cooler_stream(
     *,
     min_diag=None,
     threads=1,
+    tile_bins=256, cache_bytes=32*1024*1024,
 ):
     """Fetch one bounded window at a time; memory is not a process-wide limit."""
     import cooler
@@ -200,11 +201,37 @@ def pileup_cooler_stream(
     )
     w = 2 * half_window + 1
     sums, counts = np.zeros((w, w)), np.zeros((w, w), dtype=np.uint64)
+    from collections import OrderedDict
+    if type(tile_bins) is not int or tile_bins < 1 or type(cache_bytes) is not int or cache_bytes < 0:
+        raise ValueError("invalid tile or cache size")
     selector = clr.matrix(balance=False, sparse=False)
+    cache = OrderedDict()
+    used = 0
+    def get_tile(tr, tc):
+        nonlocal used
+        key = (tr,tc)
+        if key in cache:
+            cache.move_to_end(key)
+            return cache[key]
+        r0,c0=tr*tile_bins,tc*tile_bins
+        arr=selector[base+r0:base+min(n,r0+tile_bins),base+c0:base+min(n,c0+tile_bins)]
+        if arr.nbytes <= cache_bytes:
+            while used+arr.nbytes > cache_bytes:
+                _, old=cache.popitem(last=False)
+                used-=old.nbytes
+            cache[key]=arr
+            used+=arr.nbytes
+        return arr
     for x, y in pairs:
         r0, r1 = max(0, x - half_window), min(n, x + half_window + 1)
         c0, c1 = max(0, y - half_window), min(n, y + half_window + 1)
-        a = selector[base + r0 : base + r1, base + c0 : base + c1].astype(float)
+        a = np.empty((r1-r0,c1-c0),dtype=float)
+        for tr in range(r0//tile_bins,(r1-1)//tile_bins+1):
+            for tc in range(c0//tile_bins,(c1-1)//tile_bins+1):
+                rr0,cc0=tr*tile_bins,tc*tile_bins
+                ar,br=max(r0,rr0),min(r1,rr0+tile_bins)
+                ac,bc=max(c0,cc0),min(c1,cc0+tile_bins)
+                a[ar-r0:br-r0,ac-c0:bc-c0]=get_tile(tr,tc)[ar-rr0:br-rr0,ac-cc0:bc-cc0]
         rows, cols = np.arange(r0, r1), np.arange(c0, c1)
         a *= weights[rows, None] * weights[None, cols]
         delta = cols[None, :] - rows[:, None]

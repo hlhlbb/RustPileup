@@ -36,3 +36,5 @@ Run `python benchmarks/fetch.py` then `python benchmarks/real.py` from the sourc
 
 ## Experimental window-by-window backend
 The optional `--backend stream` reads one window at a time through Python Cooler, without materializing a chromosome matrix. It supports raw, multiplicative weights, and a supplied expected vector. Use one thread. This is not a hard process memory cap: the BEDPE, expected, weights, HDF5 cache and one dense window remain in memory. It currently makes many HDF5 calls and can be much slower. Default remains chromosome. Do not claim bounded total RSS.
+
+In v0.1.3 the streaming backend caches 256-by-256 dense contact tiles in an LRU cache capped at 32 MiB of array payload per chromosome. This cap is not a total-memory limit: temporary tiles, windows, Cooler/HDF5 buffers, Python, coordinates, weights and expected values are additional. The low-level pileup_cooler_stream function accepts tile_bins and cache_bytes. Cached matrices are copied into the working window before normalization. Streaming remains experimental and single-threaded.
