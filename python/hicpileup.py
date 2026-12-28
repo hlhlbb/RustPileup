@@ -210,6 +210,22 @@ def _read_native(group, lo, hi, batch=262144):
     return csr_matrix((data[:used], ix[:used], compact), shape=(hi-lo, hi-lo))
 
 
+def _load_chrom(clr, chromosome, balance, min_diag, native):
+    lo, hi = map(int, clr.extent(chromosome))
+    # For a signed nonnegative cutoff the kernel never queries the lower triangle.
+    # Read contiguous rows once and remove contacts outside this chromosome.
+    if min_diag is not None and min_diag >= 0 and clr.storage_mode == "symmetric-upper":
+        with clr.open() as group:
+            reader = _read_native if native else _read_upper
+            matrix = reader(group, lo, hi)
+    elif native:
+        raise ValueError("native requires symmetric-upper and min_diag >= 0")
+    else:
+        matrix = clr.matrix(balance=False, sparse=True).fetch(chromosome).tocsr()
+    weights = clr.bins().fetch(chromosome)["weight"].to_numpy() if balance else None
+    return matrix, weights
+
+
 def pileup_cooler(
     uri,
     chromosome,
@@ -230,17 +246,7 @@ def pileup_cooler(
     clr = uri if isinstance(uri, cooler.Cooler) else cooler.Cooler(uri)
     lo, hi = map(int, clr.extent(chromosome))
     pairs, min_diag = _validate_inputs(hi-lo, pairs, half_window, threads, min_diag)
-    # For a signed nonnegative cutoff the kernel never queries the lower triangle.
-    # Read contiguous rows once and remove contacts outside this chromosome.
-    if min_diag is not None and min_diag >= 0 and clr.storage_mode == "symmetric-upper":
-        with clr.open() as group:
-            reader = _read_native if native else _read_upper
-            matrix = reader(group, lo, hi)
-    elif native:
-        raise ValueError("native requires symmetric-upper and min_diag >= 0")
-    else:
-        matrix = clr.matrix(balance=False, sparse=True).fetch(chromosome).tocsr()
-    weights = clr.bins().fetch(chromosome)["weight"].to_numpy() if balance else None
+    matrix, weights = _load_chrom(clr, chromosome, balance, min_diag, native)
     return _pileup_csr(
         matrix,
         pairs,
@@ -395,6 +401,10 @@ def pileup(
     threads=1,
     min_diag=None,
     backend="chromosome",
+    *,
+    feature_format="bedpe",
+    groupby=None,
+    orient=False,
 ):
     """Fixed-bin cis BEDPE. O/E expects balanced.avg by chromosome and dist."""
     import cooler, pandas as pd
@@ -410,15 +420,30 @@ def pileup(
     ):
         raise ValueError("supply expected only and always for oe")
     table = _read_expected(expected, res) if expected is not None else None
-    df = pd.read_csv(
-        features,
-        sep="\t",
-        header=None,
-        comment="#",
-        usecols=range(6),
-        dtype={0: str, 3: str},
-        keep_default_na=False,
-    )
+    if feature_format not in ("bed", "bedpe"):
+        raise ValueError("feature_format must be bed or bedpe")
+    bed = feature_format == "bed"
+    width = 3 if bed else 6
+    if groupby is not None and (type(groupby) is not int or groupby <= width):
+        raise ValueError("groupby must be a one-based annotation column")
+    extra = set()
+    if groupby is not None:
+        extra.add(groupby-1)
+    if orient:
+        extra.update([5] if bed else [8, 9])
+    columns = sorted(set(range(width)) | extra)
+    df = pd.read_csv(features, sep="\t", header=None, comment="#", usecols=columns,
+                     dtype={k: str for k in {0, 3} | extra}, keep_default_na=False)
+    df["group"] = df[groupby-1] if groupby is not None else "all"
+    if (df["group"].str.strip() == "").any():
+        raise ValueError("empty group label")
+    for key, col in (("row", 5 if bed else 8), ("col", 5 if bed else 9)):
+        df[key] = df[col] if orient else "+"
+        if not df[key].isin(["+", "-"]).all():
+            raise ValueError("orientation requires + or - strands")
+    if bed:
+        for k in range(3):
+            df[k+3] = df[k]
     sizes = c.chromsizes.to_dict()
     for col in (0, 3):
         if not df[col].isin(sizes).all():
@@ -433,11 +458,8 @@ def pileup(
     cis = df[df[0] == df[3]]
     if cis.empty:
         raise ValueError("no cis pairs")
-    total = None
+    totals = {}
     for chrom, part in cis.groupby(0, sort=True):
-        pairs = np.column_stack(
-            [(part[i] + (part[i + 1] - part[i]) // 2) // res for i in (1, 4)]
-        )
         e = None
         if table is not None:
             sub = table[(table.region1 == chrom) & (table.region2 == chrom)]
@@ -448,22 +470,38 @@ def pileup(
                 .reindex(range((sizes[chrom] + res - 1) // res))
                 .to_numpy()
             )
-        m, n = (pileup_cooler_stream if backend == "stream" else pileup_cooler)(
-            c,
-            chrom,
-            pairs,
-            int(flank // res),
-            normalization != "raw",
-            e,
-            min_diag=min_diag,
-            threads=threads,
-            **({"native": True} if backend == "native" else {}),
-        )
-        if total is None:
-            total = np.zeros_like(m)
-            counts = np.zeros_like(n)
-        total += np.where(n, m, 0) * n
-        counts += n
+        if backend != "stream":
+            matrix, weights = _load_chrom(c, chrom, normalization != "raw",
+                                          min_diag, backend == "native")
+        for (group, row, col), chunk in part.groupby(["group", "row", "col"], sort=False):
+            pairs = np.column_stack([
+                (chunk[i] + (chunk[i+1] - chunk[i]) // 2) // res for i in (1, 4)
+            ])
+            half = int(flank // res)
+            if backend == "stream":
+                m, n = pileup_cooler_stream(c, chrom, pairs, half, normalization != "raw",
+                                            e, min_diag=min_diag, threads=threads)
+            else:
+                m, n = _pileup_csr(matrix, pairs, half, weights, e, min_diag=min_diag,
+                                   threads=threads, owned=True)
+            sl = np.s_[::(-1 if row == "-" else 1), ::(-1 if col == "-" else 1)]
+            if group not in totals:
+                totals[group] = [np.zeros_like(m), np.zeros_like(n), 0]
+            acc = totals[group]
+            acc[0] += (np.where(n, m, 0) * n)[sl]
+            acc[1] += n[sl]
+            acc[2] += len(chunk)
+        if backend != "stream":
+            del matrix, weights
+
+    labels = sorted(totals)
+    metadata = dict(feature_format=feature_format, oriented=orient)
+    if groupby is None:
+        total, counts, _ = totals["all"]
+    else:
+        total = np.stack([totals[g][0] for g in labels])
+        counts = np.stack([totals[g][1] for g in labels])
+        metadata.update(groups=np.array(labels), group_sizes=np.array([totals[g][2] for g in labels]))
     mean = np.divide(total, counts, out=np.full_like(total, np.nan), where=counts > 0)
     return dict(
         mean=mean,
@@ -476,6 +514,7 @@ def pileup(
         min_diag=str(min_diag),
         threads=threads,
         backend=backend,
+        **metadata,
     )
 
 
@@ -512,6 +551,9 @@ def main():
     p.add_argument("--min-diag", type=int)
     p.add_argument("--threads", type=int, default=1)
     p.add_argument("--backend", choices=["chromosome", "stream", "native"], default="chromosome")
+    p.add_argument("--format", choices=["bedpe", "bed"], default="bedpe")
+    p.add_argument("--group-col", type=int, help="one-based annotation column")
+    p.add_argument("--orient", action="store_true")
     a = p.parse_args()
     np.savez(
         a.output,
@@ -524,6 +566,7 @@ def main():
             a.threads,
             a.min_diag,
             a.backend,
+            feature_format=a.format, groupby=a.group_col, orient=a.orient,
         ),
     )
 

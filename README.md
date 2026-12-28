@@ -1,4 +1,4 @@
-# RustPileup 0.2.0
+# RustPileup 0.3.0
 
 Fixed-window cis contact aggregation. The Python adapter reads one chromosome at a time. Explicit min_diag >= 0 selects indexed upper-triangle reads for symmetric-upper files. Other cases materialize both triangles. The Rust core searches each CSR row once per window then scans the interval. Python threads call the shared library via ctypes with private accumulators. The output retains the mean and per-pixel valid counts. No stack of individual windows is saved.
 
@@ -7,7 +7,7 @@ Fixed-window cis contact aggregation. The Python adapter reads one chromosome at
 See the [benchmark protocol and limitations](benchmarks/LARGE.md). The plot covers single-threaded aggregate means on two chromosomes.
 
 ## Installation
-Use Python 3.10+ with Rust stable and Cargo on PATH. From the source directory run `python -m pip install .`. The v0.2.0 release wheel is tested on Linux x86-64 CPython 3.12 only. Other platforms need a source build. macOS and Windows source builds are experimental and unverified.
+Use Python 3.10+ with Rust stable and Cargo on PATH. From the source directory run `python -m pip install .`. The v0.3.0 release wheel is tested on Linux x86-64 CPython 3.12 only. Other platforms need a source build. macOS and Windows source builds are experimental and unverified.
 
 ## Usage
 ```sh
@@ -91,3 +91,13 @@ The [original v0.1.4 measurements](benchmarks/measured/) are included for audit.
 ## Plotting
 
 Install from source with `python -m pip install ".[plot]"`. Use `hp.plot(result, "mean.png")` or pass a Matplotlib axis. See [the mouse contact example](examples/loops.ipynb). Run `python benchmarks/fetch.py` first.
+
+## Grouped and oriented features
+
+```sh
+hicpileup map.cool sites.bed sites.npz --format bed --flank 10000 --group-col 4 --orient
+```
+
+Python equivalents are `feature_format="bed", groupby=4, orient=True`. Group columns are **one-based** annotations after BED3 or BEDPE6. Inputs are tab-separated without headers. BED places a midpoint on both axes. Negative BED6 strand reverses both axes. BEDPE columns 9 and 10 independently reverse rows and columns for minus strands. Only + and - are accepted with orientation enabled. Apply the signed diagonal mask before reversal. Omit the mask for a full diagonal BED window.
+
+Grouped output stores mean and valid_counts in (group, row, column) order with sorted string groups, group_sizes and a scalar total n_pairs. Groups containing only trans rows are omitted. Load with NumPy without pickle. The chromosome and native backends reuse a matrix across groups. Stream reads each group and orientation separately.
