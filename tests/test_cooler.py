@@ -150,3 +150,28 @@ class TestCooler(unittest.TestCase):
                         )
                         np.testing.assert_allclose(unsorted, c, equal_nan=True)
                         np.testing.assert_array_equal(un_counts, f)
+
+    def test_stream_chunk_and_chromosome_boundaries(self):
+        from hicpileup import pileup_cooler_stream
+        with tempfile.TemporaryDirectory() as d:
+            n = 400
+            bins = pd.DataFrame({
+                "chrom": ["a"] + ["b"] * n + ["c"],
+                "start": [0] + list(range(n)) + [0],
+            })
+            bins["end"] = bins.start + 1
+            for upper in (True, False):
+                p = str(Path(d) / f"{upper}.cool")
+                i, j = np.indices((n+2, n+2)).reshape(2, -1)
+                keep = (i != 7) & ((i <= j) if upper else True)
+                i, j = i[keep], j[keep]
+                pixels = pd.DataFrame(dict(bin1_id=i, bin2_id=j, count=i*1000+j))
+                cooler.create_cooler(p, bins, pixels, ordered=True,
+                                     symmetric_upper=upper, triucheck=upper)
+                pairs = np.array([[0,399],[399,0],[6,10],[310,320],[399,399]])
+                ref = pileup_cooler(p, "b", pairs, 4)
+                for size in (370, 400):
+                    got = pileup_cooler_stream(p, "b", pairs.astype(np.uint64),
+                                               4, tile_bins=size)
+                    np.testing.assert_allclose(got[0], ref[0], equal_nan=True)
+                    np.testing.assert_array_equal(got[1], ref[1])

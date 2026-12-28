@@ -204,53 +204,79 @@ def pileup_cooler_stream(
     from collections import OrderedDict
     if type(tile_bins) is not int or tile_bins < 1 or type(cache_bytes) is not int or cache_bytes < 0:
         raise ValueError("invalid tile or cache size")
-    selector = clr.matrix(balance=False, sparse=False)
-    cache = OrderedDict()
-    used = 0
-    def get_tile(tr, tc):
-        nonlocal used
-        key = (tr,tc)
-        if key in cache:
-            cache.move_to_end(key)
-            return cache[key]
-        r0,c0=tr*tile_bins,tc*tile_bins
-        arr=selector[base+r0:base+min(n,r0+tile_bins),base+c0:base+min(n,c0+tile_bins)]
-        if arr.nbytes <= cache_bytes:
-            while used+arr.nbytes > cache_bytes:
-                _, old=cache.popitem(last=False)
-                used-=old.nbytes
-            cache[key]=arr
-            used+=arr.nbytes
-        return arr
-    # Group neighboring windows to improve locality; duplicate pairs are retained.
-    # Stable sort yields reproducible summation for a fixed input.
-    if sort_pairs:
-        order = np.lexsort((pairs[:, 1], pairs[:, 0] // tile_bins))
-        pairs = pairs[order]
-    for x, y in pairs:
-        r0, r1 = max(0, x - half_window), min(n, x + half_window + 1)
-        c0, c1 = max(0, y - half_window), min(n, y + half_window + 1)
-        a = np.empty((r1-r0,c1-c0),dtype=float)
-        for tr in range(r0//tile_bins,(r1-1)//tile_bins+1):
-            for tc in range(c0//tile_bins,(c1-1)//tile_bins+1):
-                rr0,cc0=tr*tile_bins,tc*tile_bins
-                ar,br=max(r0,rr0),min(r1,rr0+tile_bins)
-                ac,bc=max(c0,cc0),min(c1,cc0+tile_bins)
-                a[ar-r0:br-r0,ac-c0:bc-c0]=get_tile(tr,tc)[ar-rr0:br-rr0,ac-cc0:bc-cc0]
-        rows, cols = np.arange(r0, r1), np.arange(c0, c1)
-        a *= weights[rows, None] * weights[None, cols]
-        delta = cols[None, :] - rows[:, None]
-        if min_diag is not None:
-            a[delta < min_diag] = np.nan
-        if expected is not None:
-            e = np.asarray(expected)[np.abs(delta)]
-            with np.errstate(divide="ignore", invalid="ignore"):
-                a = np.where(np.isfinite(e) & (e > 0), a / e, np.nan)
-        valid = np.isfinite(a)
-        ri, ci = r0 - (x - half_window), c0 - (y - half_window)
-        region = np.s_[ri : ri + r1 - r0, ci : ci + c1 - c0]
-        sums[region] += np.where(valid, a, 0)
-        counts[region] += valid
+    upper = clr.storage_mode == "symmetric-upper"
+    with clr.open() as group:
+        offsets = group["indexes/bin1_offset"][base:base+n+1]
+        columns = group["pixels/bin2_id"]
+        values = group["pixels/count"]
+
+        def read_tile(tr, tc):
+            if upper and tr > tc:
+                return read_tile(tc, tr).T
+            r, c = tr * tile_bins, tc * tile_bins
+            height, width = min(tile_bins, n-r), min(tile_bins, n-c)
+            tile = np.zeros((height, width), dtype=values.dtype)
+            ptr = offsets[r:r+height+1]
+            # Bound temporary pixel buffers even for very deep rows.
+            for start in range(int(ptr[0]), int(ptr[-1]), 65536):
+                span = slice(start, min(start+65536, int(ptr[-1])))
+                col = columns[span]
+                hits = np.flatnonzero((col >= base+c) & (col < base+c+width))
+                if not hits.size:
+                    continue
+                i = np.searchsorted(ptr, start+hits, side="right")-1
+                j = col[hits].astype(np.int64) - (base+c)
+                tile[i, j] = values[span][hits]
+                if upper and tr == tc:
+                    tile[j, i] = tile[i, j]
+            return tile
+
+        cache = OrderedDict()
+        used = 0
+        def get_tile(tr, tc):
+            nonlocal used
+            key = (tr,tc)
+            if key in cache:
+                cache.move_to_end(key)
+                return cache[key]
+            arr = read_tile(tr, tc)
+            if arr.nbytes <= cache_bytes:
+                while used+arr.nbytes > cache_bytes:
+                    _, old=cache.popitem(last=False)
+                    used-=old.nbytes
+                cache[key]=arr
+                used+=arr.nbytes
+            return arr
+        # Group neighboring windows to improve locality; duplicate pairs are retained.
+        # Stable sort yields reproducible summation for a fixed input.
+        if sort_pairs:
+            order = np.lexsort((pairs[:, 1], pairs[:, 0] // tile_bins))
+            pairs = pairs[order]
+        for x, y in pairs:
+            x, y = int(x), int(y)
+            r0, r1 = max(0, x - half_window), min(n, x + half_window + 1)
+            c0, c1 = max(0, y - half_window), min(n, y + half_window + 1)
+            a = np.empty((r1-r0,c1-c0),dtype=float)
+            for tr in range(r0//tile_bins,(r1-1)//tile_bins+1):
+                for tc in range(c0//tile_bins,(c1-1)//tile_bins+1):
+                    rr0,cc0=tr*tile_bins,tc*tile_bins
+                    ar,br=max(r0,rr0),min(r1,rr0+tile_bins)
+                    ac,bc=max(c0,cc0),min(c1,cc0+tile_bins)
+                    a[ar-r0:br-r0,ac-c0:bc-c0]=get_tile(tr,tc)[ar-rr0:br-rr0,ac-cc0:bc-cc0]
+            rows, cols = np.arange(r0, r1), np.arange(c0, c1)
+            a *= weights[rows, None] * weights[None, cols]
+            delta = cols[None, :] - rows[:, None]
+            if min_diag is not None:
+                a[delta < min_diag] = np.nan
+            if expected is not None:
+                e = np.asarray(expected)[np.abs(delta)]
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    a = np.where(np.isfinite(e) & (e > 0), a / e, np.nan)
+            valid = np.isfinite(a)
+            ri, ci = r0 - (x - half_window), c0 - (y - half_window)
+            region = np.s_[ri : ri + r1 - r0, ci : ci + c1 - c0]
+            sums[region] += np.where(valid, a, 0)
+            counts[region] += valid
     mean = np.divide(sums, counts, out=np.full_like(sums, np.nan), where=counts > 0)
     return mean, counts
 
