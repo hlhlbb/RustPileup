@@ -2,8 +2,12 @@
 
 Fixed-window cis contact aggregation. The Python adapter reads one chromosome at a time. Explicit min_diag >= 0 selects indexed upper-triangle reads for symmetric-upper files. Other cases materialize both triangles. The Rust core searches each CSR row once per window then scans the interval. Python threads call the shared library via ctypes with private accumulators. The output retains the mean and per-pixel valid counts. No stack of individual windows is saved.
 
+![HFF 1 kb benchmark comparing elapsed time and peak RSS](benchmarks/HFF.png)
+
+See the [benchmark protocol and limitations](benchmarks/LARGE.md). The plot covers single-threaded aggregate means on two chromosomes.
+
 ## Installation
-Use Python 3.10+ with Rust stable and Cargo on PATH. From the source directory run `python -m pip install .`. The bundled wheel is tested on Linux x86-64 CPython 3.12 only. Other platforms need a source build. Windows is unsupported.
+Use Python 3.10+ with Rust stable and Cargo on PATH. From the source directory run `python -m pip install .`. The v0.1.4 release wheel is tested on Linux x86-64 CPython 3.12 only. Other platforms need a source build. Windows is unsupported.
 
 ## Usage
 ```sh
@@ -29,7 +33,7 @@ tail -1 benchmarks/data.txt | sha256sum -c -
 python benchmarks/compare_cooltools.py data/CN.mm9.1000kb.cool
 python benchmarks/paired.py
 ```
-See PROGRESS.md for results and limitations. This experimental build has no public release.
+See PROGRESS.md for results and limitations. This project is experimental.
 
 ## 10 kb cross-tool check (0.1.1)
 Run `python benchmarks/fetch.py` then `python benchmarks/real.py` from the source root after installing the wheel and both reference packages. The fetcher checks SHA-256 for three public example files at a pinned Open2C Coolpuppy commit. Data are not bundled. See PROGRESS.md for scope. The older paired.json is the 0.1.0 baseline on 1 Mb data.
@@ -69,3 +73,11 @@ The reference check compares raw means and valid counts against Cooltools. The p
 ## Large real-data comparison (0.1.4)
 
 For a 21 × 21 raw mean over 55,886 CTCF site pairs on the two-chromosome HFF 1 kb Micro-C map, single-threaded median times were 5.59 s for the default RustPileup backend, 26.10 s for Cooltools 0.7.1 and 22.89 s for Coolpuppy 1.2.0. Peak RSS medians were 820, 4777 and 4802 MiB. All 441 mean values agreed exactly. These are aggregate-only results on one machine. See [protocol, scope, and reproduction](benchmarks/LARGE.md).
+
+## Development
+
+Copy `ci/tests.yml` to `.github/workflows/tests.yml` to enable Linux wheel tests in GitHub Actions.
+
+## License
+
+[MIT](LICENSE) covers the project code. External datasets retain their original terms.

@@ -3,3 +3,8 @@ target/
 build/
 *.egg-info/
 __pycache__/
+
+dist/
+.env
+.venv/
+fresh-run/
