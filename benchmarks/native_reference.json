@@ -1,0 +1,14 @@
+{
+  "control": {
+    "pairs": 3331,
+    "max_abs_error": 0.0,
+    "cooltools": "0.7.1",
+    "counts_equal": true
+  },
+  "KO": {
+    "pairs": 3331,
+    "max_abs_error": 0.0,
+    "cooltools": "0.7.1",
+    "counts_equal": true
+  }
+}

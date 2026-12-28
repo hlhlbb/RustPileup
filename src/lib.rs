@@ -1,4 +1,5 @@
 //! Serial sparse pileup over a full CSR matrix, with per-bin masks and O/E.
+mod reader;
 use std::slice;
 #[no_mangle]
 pub unsafe extern "C" fn pileup_csr(

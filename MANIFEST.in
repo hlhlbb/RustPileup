@@ -1,1 +1,1 @@
-include Cargo.toml Cargo.lock src/lib.rs
+include Cargo.toml Cargo.lock src/*.rs

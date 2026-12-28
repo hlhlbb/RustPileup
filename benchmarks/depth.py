@@ -34,7 +34,7 @@ x = rng.integers(0, n, 3000)
 pairs = np.column_stack([x, np.minimum(n-1, x+rng.integers(0, 1500, len(x)))])
 fn = hp.pileup_cooler_stream if sys.argv[1] == "stream" else hp.pileup_cooler
 t = time.perf_counter()
-m, c = fn(str(path), "a", pairs, 10, min_diag=2)
+m, c = fn(str(path), "a", pairs, 10, min_diag=2, **({"native": True} if sys.argv[1] == "native" else {}))
 print(json.dumps(dict(seconds=time.perf_counter()-t,
                       peak_mib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024,
                       mean=m.tolist(), counts=c.tolist())))

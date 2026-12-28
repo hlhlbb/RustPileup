@@ -155,6 +155,54 @@ def _read_upper(group, lo, hi, batch=262144):
     return csr_matrix((data[:used], indices[:used], compact), shape=(hi-lo, hi-lo))
 
 
+def _read_native(group, lo, hi, batch=262144):
+    """Use the HDF5 runtime already loaded by h5py, including its lock."""
+    import h5py
+    from h5py._objects import phil
+    from scipy.sparse import csr_matrix
+
+    if not (0 < batch <= 262144 and 0 <= lo < hi and hi-lo <= 2**31-1):
+        raise ValueError("invalid native read dimensions")
+    try:
+        read = ctypes.CDLL(h5py.h5d.__file__).H5Dread
+    except (OSError, AttributeError) as exc:
+        raise RuntimeError("H5Dread unavailable, use backend='chromosome'") from exc
+    fn = lib.read_cis_batch
+    fn.restype = ctypes.c_int64
+    fn.argtypes = ([ctypes.c_void_p] + [ctypes.c_int64]*8 +
+                   [ctypes.c_size_t]*2 + [ctypes.c_void_p]*3)
+    ptr = group["indexes/bin1_offset"][lo:hi+1].astype(np.int64)
+    cols, vals = group["pixels/bin2_id"], group["pixels/count"]
+    if (ptr.shape != (hi-lo+1,) or ptr[0] < 0 or np.any(ptr[1:] < ptr[:-1])
+            or cols.ndim != 1 or vals.shape != cols.shape or ptr[-1] > len(cols)
+            or cols.dtype.kind not in "iu" or vals.dtype.kind not in "iuf"):
+        raise ValueError("invalid Cooler pixel arrays or offsets")
+    capacity = int(ptr[-1]-ptr[0])
+    ix = np.zeros(capacity, dtype=np.int32)
+    data = np.zeros(capacity, dtype=np.float64)
+    compact = np.zeros_like(ptr)
+    used = first = 0
+    file_space = cols.id.get_space()
+    for start in range(int(ptr[0]), int(ptr[-1]), batch):
+        stop = min(start+batch, int(ptr[-1]))
+        size = stop-start
+        last = np.searchsorted(ptr, stop, side="right")
+        bounds = ptr[first:last]-start
+        mem = h5py.h5s.create_simple((size,))
+        file_space.select_hyperslab((start,), (size,))
+        with phil:
+            kept = fn(read, cols.id.id, vals.id.id, h5py.h5t.NATIVE_INT64.id,
+                      h5py.h5t.NATIVE_DOUBLE.id, mem.id, file_space.id, lo, hi,
+                      size, len(bounds), bounds.ctypes.data, ix[used:].ctypes.data,
+                      data[used:].ctypes.data)
+        if kept < 0:
+            raise OSError(f"native HDF5 read failed at pixel {start}")
+        compact[first:last] = used+bounds
+        used += kept
+        first = last
+    return csr_matrix((data[:used], ix[:used], compact), shape=(hi-lo, hi-lo))
+
+
 def pileup_cooler(
     uri,
     chromosome,
@@ -165,6 +213,7 @@ def pileup_cooler(
     *,
     min_diag=None,
     threads=1,
+    native=False,
 ):
     """Read one chromosome into memory using cooler. Pairs are chromosome-local bin indices.
     Multiplicative 'weight' is supported; expected must match raw/balanced mode.
@@ -177,7 +226,10 @@ def pileup_cooler(
     if min_diag is not None and min_diag >= 0 and clr.storage_mode == "symmetric-upper":
         lo, hi = map(int, clr.extent(chromosome))
         with clr.open() as group:
-            matrix = _read_upper(group, lo, hi)
+            reader = _read_native if native else _read_upper
+            matrix = reader(group, lo, hi)
+    elif native:
+        raise ValueError("native requires symmetric-upper and min_diag >= 0")
     else:
         matrix = clr.matrix(balance=False, sparse=True).fetch(chromosome).tocsr()
     weights = clr.bins().fetch(chromosome)["weight"].to_numpy() if balance else None
@@ -318,7 +370,7 @@ def pileup(
     """Fixed-bin cis BEDPE. O/E expects balanced.avg by chromosome and dist."""
     import cooler, pandas as pd
 
-    if backend not in ("chromosome", "stream"):
+    if backend not in ("chromosome", "stream", "native"):
         raise ValueError("unknown backend")
     c = cooler.Cooler(str(contact_map))
     res = c.binsize
@@ -376,6 +428,7 @@ def pileup(
             e,
             min_diag=min_diag,
             threads=threads,
+            **({"native": True} if backend == "native" else {}),
         )
         if total is None:
             total = np.zeros_like(m)
@@ -409,7 +462,7 @@ def main():
     p.add_argument("--expected")
     p.add_argument("--min-diag", type=int)
     p.add_argument("--threads", type=int, default=1)
-    p.add_argument("--backend", choices=["chromosome", "stream"], default="chromosome")
+    p.add_argument("--backend", choices=["chromosome", "stream", "native"], default="chromosome")
     a = p.parse_args()
     np.savez(
         a.output,

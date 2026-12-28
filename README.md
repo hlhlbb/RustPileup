@@ -1,4 +1,4 @@
-# RustPileup 0.1.1
+# RustPileup 0.1.4
 
 Fixed-window cis contact aggregation. The Python adapter reads one chromosome at a time. Explicit min_diag >= 0 selects indexed upper-triangle reads for symmetric-upper files. Other cases materialize both triangles. The Rust core searches each CSR row once per window then scans the interval. Python threads call the shared library via ctypes with private accumulators. The output retains the mean and per-pixel valid counts. No stack of individual windows is saved.
 
@@ -39,4 +39,29 @@ The optional `--backend stream` reads one window at a time using Cooler HDF5 ind
 
 In v0.1.3 the streaming backend caches 256-by-256 dense contact tiles in an LRU cache capped at 32 MiB of array payload per chromosome. This cap is not a total-memory limit: temporary tiles, windows, Cooler/HDF5 buffers, Python, coordinates, weights and expected values are additional. The low-level pileup_cooler_stream function accepts tile_bins and cache_bytes. Cached matrices are copied into the working window before normalization. Streaming remains experimental and single-threaded.
 
-The source checkpoint after 0.1.3 sorts pairs for cache locality. This may change floating-point rounding; duplicate pairs remain. Use sort_pairs=False on the low-level stream function to preserve input ordering. Results should be compared with a numerical tolerance. See benchmarks/locality.py. This source checkpoint contains no newly built wheel.
+The source checkpoint after 0.1.3 sorts pairs for cache locality. This may change floating-point rounding; duplicate pairs remain. Use sort_pairs=False on the low-level stream function to preserve input ordering. Results should be compared with a numerical tolerance. See benchmarks/locality.py.
+
+## 0.1.4 experimental native reader
+
+```sh
+hicpileup sample.cool loops.bedpe result.npz --flank 100000 --min-diag 2 --backend native
+```
+
+Use `backend="native"` in pileup or `native=True` in pileup_cooler. This requires symmetric-upper storage and an explicit nonnegative min_diag. Choose the mask for the analysis. Changing it changes which pixels contribute. For both triangles use the default chromosome backend. Choose stream for lower peak memory on large chromosomes.
+
+Rust calls H5Dread for bin2_id and count in batches of up to 262144 pixels, compacts cis entries, and remaps row boundaries. Python still opens the file, selects batches, reads metadata, row offsets and weights, and manages arrays. Reader calls share h5py's HDF5 runtime and private phil lock. Tested on Linux x86-64 with CPython 3.12 and h5py 3.16.0. Other builds may hide H5Dread or change private APIs. In that case use chromosome. Threads parallelize aggregation only.
+
+### Reproduce from source on Linux
+
+```sh
+cargo test --locked
+cargo build --release --locked
+python -m pip install . cooltools==0.7.1
+python -m unittest discover -s tests
+python benchmarks/fetch.py
+python benchmarks/native_reference.py
+python benchmarks/depth.py generate
+python benchmarks/native.py
+```
+
+The reference check compares raw means and valid counts against Cooltools. The performance script rotates backend order across three fresh processes per backend. In native_results.json the outer keys stream and depth denote the real control and synthetic scripts respectively. Each measurement is [seconds, peak RSS in MiB]. File caches are uncontrolled. The dense synthetic band has regular contacts and compressible values. Real data are small 10 kb examples. Neither benchmark predicts speed on high-depth experimental maps.

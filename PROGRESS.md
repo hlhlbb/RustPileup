@@ -58,3 +58,15 @@ For symmetric-upper and min_diag >= 0, filter cis entries in 262144-pixel batche
 Run PYTHONPATH=python python benchmarks/depth.py generate once, then replace generate with chromosome or stream in fresh Linux processes. depth_results.json records three runs (unsuffixed, 1, 2). Before uses python/hicpileup.py from 6b344cb. Deterministic synthetic 5 kb bins, 12000 rows of 1024 contacts extending into chromosome b, 3000 anchors. Highly compressible counts and regular row lengths are artificial. Median peak RSS 622.57 to 268.25 MiB, stream 156.96 MiB. Timing includes I/O, uncontrolled OS cache.
 
 Real rows use benchmarks/stream.py on Scc1-control. The single fresh-process chromosome run slowed from 0.675 to 1.091 seconds. Alternating old/new calls in a shared process after one warmup each gave medians 0.403 and 0.308 seconds. Timing is variable. No reliable real-data speedup inferred. For each dataset counts matched exactly and means matched with equal NaNs, rtol=1e-10 and atol=1e-12.
+
+## 0.1.4 native reader and distribution
+Rust reads pixel batches using the HDF5 library loaded by h5py. Python handles file selection, weights, row offsets and allocation. Native is opt-in for nonnegative signed masks and symmetric-upper only. A Linux CPython 3.12 wheel passed 12 Python tests and a two-thread KO CLI comparison. Cargo passed one reader unit test. The workflow is supplied for future Linux CI runs.
+
+Cooltools 0.7.1 matched both 3331-pair raw examples exactly in means and counts (native_reference.json). Balanced and O/E native comparisons used synthetic .mcool data. Median seconds / peak MiB from native_results.json:
+
+| Dataset | chromosome | native | stream |
+|---|---|---|---|
+| Scc1-control | 0.552 / 114.5 | 0.551 / 111.9 | 0.884 / 127.7 |
+| synthetic band | 0.771 / 267.4 | 0.805 / 264.7 | 1.324 / 157.1 |
+
+Keep chromosome as default. A small memory reduction and variable timing do not establish a meaningful speed advantage. High-depth experimental validation remains open.

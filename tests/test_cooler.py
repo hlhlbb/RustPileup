@@ -197,3 +197,51 @@ class TestCooler(unittest.TestCase):
         self.assertEqual(mean[0, 0], 4)
         np.testing.assert_array_equal(m.indices, [1, 0, 1])
         np.testing.assert_array_equal(m.data, [1, 2, 3])
+
+    def test_native_batches_and_invalid_offsets(self):
+        import h5py
+        from hicpileup import _read_native, _read_upper
+
+        with tempfile.TemporaryDirectory() as d:
+            with h5py.File(Path(d)/"pixels.h5", "w") as g:
+                g["indexes/bin1_offset"] = [0, 1, 6, 6, 6, 8, 8]
+                g["pixels/bin2_id"] = [0, 1, 2, 3, 4, 5, 4, 5]
+                g["pixels/count"] = np.array([0, 1.5, 0, 3, np.nan, 5, 6, 7], "f4")
+                for lo, hi in [(1, 5), (2, 4), (4, 5)]:
+                    ref = _read_upper(g, lo, hi)
+                    for size in (1, 2, 3, 5, 8):
+                        got = _read_native(g, lo, hi, size)
+                        for attr in ("indptr", "indices", "data"):
+                            np.testing.assert_array_equal(getattr(got, attr), getattr(ref, attr))
+                g["indexes/bin1_offset"][5] = 99
+                with self.assertRaises(ValueError):
+                    _read_native(g, 1, 5)
+
+    def test_native_randomized(self):
+        rng = np.random.default_rng(216)
+        with tempfile.TemporaryDirectory() as d:
+            uri = str(Path(d)/"sample.mcool")+"::/resolutions/10"
+            n = 75
+            start = np.arange(n)*10
+            weight = rng.random(n)
+            weight[::11] = np.nan
+            bins = pd.DataFrame(dict(chrom=["a"]*n, start=start, end=start+10,
+                                     weight=weight))
+            i, j = np.triu_indices(n)
+            keep = rng.random(len(i)) < 0.15
+            pix = pd.DataFrame(dict(bin1_id=i[keep], bin2_id=j[keep],
+                                    count=rng.integers(0, 100, keep.sum())))
+            cooler.create_cooler(uri, bins, pix, ordered=True)
+            pairs = rng.integers(0, n, (230, 2))
+            e = rng.random(n)
+            e[::7] = 0
+            e[::13] = np.nan
+            for diag in (0, 2, 20):
+                for balance, expected in [(False, None), (True, None), (True, e)]:
+                    args = (uri, "a", pairs, 6, balance, expected)
+                    ref = pileup_cooler(*args, min_diag=diag)
+                    got = pileup_cooler(*args, min_diag=diag, native=True, threads=3)
+                    np.testing.assert_allclose(got[0], ref[0], equal_nan=True, rtol=1e-10)
+                    np.testing.assert_array_equal(got[1], ref[1])
+            with self.assertRaisesRegex(ValueError, "native requires"):
+                pileup_cooler(uri, "a", pairs, 1, native=True, min_diag=-1)
