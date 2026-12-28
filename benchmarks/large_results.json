@@ -1,0 +1,173 @@
+{
+  "HFF-raw": {
+    "chromosome": [
+      {
+        "n": 55886,
+        "seconds": 6.247161842999958,
+        "rss_mib": 820.484375,
+        "max_abs_error": 0.0,
+        "counts_checked": true
+      },
+      {
+        "n": 55886,
+        "seconds": 4.928045140999984,
+        "rss_mib": 817.90234375,
+        "max_abs_error": 0.0,
+        "counts_checked": true
+      },
+      {
+        "n": 55886,
+        "seconds": 5.587148596000134,
+        "rss_mib": 820.30078125,
+        "max_abs_error": 0.0,
+        "counts_checked": true
+      }
+    ],
+    "cooltools": [
+      {
+        "n": 55886,
+        "seconds": 27.23134802200002,
+        "rss_mib": 4777.2265625,
+        "max_abs_error": 0.0,
+        "counts_checked": true
+      },
+      {
+        "n": 55886,
+        "seconds": 20.69792328299991,
+        "rss_mib": 4776.75390625,
+        "max_abs_error": 0.0,
+        "counts_checked": true
+      },
+      {
+        "n": 55886,
+        "seconds": 26.101811793000024,
+        "rss_mib": 4777.23828125,
+        "max_abs_error": 0.0,
+        "counts_checked": true
+      }
+    ],
+    "coolpuppy": [
+      {
+        "n": 55886,
+        "seconds": 23.957284187999903,
+        "rss_mib": 4802.14453125,
+        "max_abs_error": 0.0,
+        "counts_checked": false
+      },
+      {
+        "n": 55886,
+        "seconds": 21.10407021800006,
+        "rss_mib": 4801.734375,
+        "max_abs_error": 0.0,
+        "counts_checked": false
+      },
+      {
+        "n": 55886,
+        "seconds": 22.89466587899983,
+        "rss_mib": 4802.2578125,
+        "max_abs_error": 0.0,
+        "counts_checked": false
+      }
+    ]
+  },
+  "HFF-balanced": {
+    "chromosome": [
+      {
+        "n": 55886,
+        "seconds": 5.621732575999886,
+        "rss_mib": 821.0078125,
+        "max_abs_error": 0.0,
+        "counts_checked": true
+      }
+    ],
+    "cooltools": [
+      {
+        "n": 55886,
+        "seconds": 27.544537084000012,
+        "rss_mib": 5220.40625,
+        "max_abs_error": 4.824699667560495e-18,
+        "counts_checked": true
+      }
+    ],
+    "coolpuppy": [
+      {
+        "n": 55886,
+        "seconds": 27.115427977999843,
+        "rss_mib": 5223.11328125,
+        "max_abs_error": 1.0842021724855044e-19,
+        "counts_checked": false
+      }
+    ]
+  },
+  "KO-raw": {
+    "chromosome": [
+      {
+        "n": 160430,
+        "seconds": 0.9636917749999157,
+        "rss_mib": 147.92578125,
+        "max_abs_error": 0.0,
+        "counts_checked": true
+      },
+      {
+        "n": 160430,
+        "seconds": 0.9832741410000381,
+        "rss_mib": 148.0546875,
+        "max_abs_error": 0.0,
+        "counts_checked": true
+      },
+      {
+        "n": 160430,
+        "seconds": 1.3196260729998812,
+        "rss_mib": 148.01171875,
+        "max_abs_error": 0.0,
+        "counts_checked": true
+      }
+    ],
+    "cooltools": [
+      {
+        "n": 160430,
+        "seconds": 14.78168472099992,
+        "rss_mib": 1649.78125,
+        "max_abs_error": 0.0,
+        "counts_checked": true
+      },
+      {
+        "n": 160430,
+        "seconds": 13.60120494900002,
+        "rss_mib": 1664.66015625,
+        "max_abs_error": 0.0,
+        "counts_checked": true
+      },
+      {
+        "n": 160430,
+        "seconds": 12.629048591000128,
+        "rss_mib": 1650.12890625,
+        "max_abs_error": 0.0,
+        "counts_checked": true
+      }
+    ],
+    "coolpuppy": [
+      {
+        "n": 160430,
+        "seconds": 24.623412188999964,
+        "rss_mib": 445.91796875,
+        "max_abs_error": 0.0,
+        "counts_checked": false
+      },
+      {
+        "n": 160430,
+        "seconds": 22.645353081000167,
+        "rss_mib": 446.20703125,
+        "max_abs_error": 0.0,
+        "counts_checked": false
+      },
+      {
+        "n": 160430,
+        "seconds": 20.965402235000056,
+        "rss_mib": 446.1640625,
+        "max_abs_error": 0.0,
+        "counts_checked": false
+      }
+    ]
+  }
+}

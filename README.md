@@ -65,3 +65,7 @@ python benchmarks/native.py
 ```
 
 The reference check compares raw means and valid counts against Cooltools. The performance script rotates backend order across three fresh processes per backend. In native_results.json the outer keys stream and depth denote the real control and synthetic scripts respectively. Each measurement is [seconds, peak RSS in MiB]. File caches are uncontrolled. The dense synthetic band has regular contacts and compressible values. Real data are small 10 kb examples. Neither benchmark predicts speed on high-depth experimental maps.
+
+## Large real-data comparison (0.1.4)
+
+For a 21 × 21 raw mean over 55,886 CTCF site pairs on the two-chromosome HFF 1 kb Micro-C map, single-threaded median times were 5.59 s for the default RustPileup backend, 26.10 s for Cooltools 0.7.1 and 22.89 s for Coolpuppy 1.2.0. Peak RSS medians were 820, 4777 and 4802 MiB. All 441 mean values agreed exactly. These are aggregate-only results on one machine. See [protocol, scope, and reproduction](benchmarks/LARGE.md).
