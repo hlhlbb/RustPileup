@@ -4,9 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hicpileup"
-version = "0.1.4"
+version = "0.1.5"
 requires-python = ">=3.10"
-dependencies = ["numpy","scipy","pandas","cooler"]
+dependencies = ["numpy","scipy","pandas","cooler","h5py"]
+license = {file = "LICENSE"}
+description = "Fixed-window cis Hi-C and Micro-C aggregation with a Rust CSR kernel"
 [project.scripts]
 hicpileup = "hicpileup:main"
 [tool.setuptools]

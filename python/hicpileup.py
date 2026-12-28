@@ -30,6 +30,25 @@ f.argtypes = (
 f.restype = ctypes.c_int
 
 
+def _validate_inputs(n, pairs, half_window, threads, min_diag):
+    if type(half_window) is not int or half_window < 0:
+        raise ValueError("half_window must be nonnegative integer")
+    pairs = np.asarray(pairs)
+    if pairs.ndim != 2 or pairs.shape[1] != 2 or pairs.dtype.kind not in "iu":
+        raise ValueError("pairs must be integer (N,2)")
+    if pairs.size and (np.any(pairs < 0) or np.any(pairs >= n)):
+        raise ValueError("anchor out of bounds")
+    if not len(pairs):
+        raise ValueError("no pairs")
+    if type(threads) is not int or not 1 <= threads <= 256:
+        raise ValueError("invalid threads")
+    if min_diag is None:
+        min_diag = -(2**31)
+    if isinstance(min_diag, bool) or not isinstance(min_diag, (int, np.integer)) or not -(2**31) <= min_diag < 2**31:
+        raise ValueError("invalid min_diag")
+    return pairs, int(min_diag)
+
+
 def pileup_csr(
     matrix, pairs, half_window, weights=None, expected=None, *, min_diag=None, threads=1
 ):
@@ -46,21 +65,7 @@ def _pileup_csr(matrix, pairs, half_window, weights, expected, *, min_diag, thre
         raise ValueError("matrix must be square CSR")
     if matrix.shape[0] > np.iinfo(np.int32).max:
         raise ValueError("matrix too large for int32 indices")
-    if not isinstance(half_window, int) or half_window < 0:
-        raise ValueError("half_window must be nonnegative integer")
-    pairs = np.asarray(pairs)
-    if pairs.ndim != 2 or pairs.shape[1] != 2 or pairs.dtype.kind not in "iu":
-        raise ValueError("pairs must be integer (N,2)")
-    if pairs.size and (np.any(pairs < 0) or np.any(pairs >= matrix.shape[0])):
-        raise ValueError("anchor out of bounds")
-    if not len(pairs):
-        raise ValueError("no pairs")
-    if type(threads) is not int or not 1 <= threads <= 256:
-        raise ValueError("invalid threads")
-    if min_diag is None:
-        min_diag = -(2**31)
-    if not isinstance(min_diag, (int, np.integer)) or not -(2**31) <= min_diag < 2**31:
-        raise ValueError("invalid min_diag")
+    pairs, min_diag = _validate_inputs(matrix.shape[0], pairs, half_window, threads, min_diag)
     if matrix.dtype.kind not in "fiu":
         raise TypeError("real matrix required")
     matrix = matrix.astype(np.float64, copy=not owned)
@@ -221,10 +226,11 @@ def pileup_cooler(
     import cooler
 
     clr = uri if isinstance(uri, cooler.Cooler) else cooler.Cooler(uri)
+    lo, hi = map(int, clr.extent(chromosome))
+    pairs, min_diag = _validate_inputs(hi-lo, pairs, half_window, threads, min_diag)
     # For a signed nonnegative cutoff the kernel never queries the lower triangle.
     # Read contiguous rows once and remove contacts outside this chromosome.
     if min_diag is not None and min_diag >= 0 and clr.storage_mode == "symmetric-upper":
-        lo, hi = map(int, clr.extent(chromosome))
         with clr.open() as group:
             reader = _read_native if native else _read_upper
             matrix = reader(group, lo, hi)
@@ -261,13 +267,11 @@ def pileup_cooler_stream(
     import cooler
 
     clr = uri if isinstance(uri, cooler.Cooler) else cooler.Cooler(uri)
-    n = int(clr.extent(chromosome)[1] - clr.extent(chromosome)[0])
-    base = int(clr.extent(chromosome)[0])
-    pairs = np.asarray(pairs)
-    if pairs.ndim != 2 or pairs.shape[1] != 2 or pairs.dtype.kind not in "iu":
-        raise ValueError("pairs must be integer (N,2)")
-    if np.any(pairs < 0) or np.any(pairs >= n) or half_window < 0:
-        raise ValueError("invalid pair or window")
+    base, stop = map(int, clr.extent(chromosome))
+    n = stop - base
+    pairs, min_diag = _validate_inputs(n, pairs, half_window, threads, min_diag)
+    if expected is not None:
+        expected = np.asarray(expected, dtype=np.float64)
     if threads != 1:
         raise ValueError("streaming currently supports threads=1")
     if expected is not None and np.asarray(expected).shape != (n,):
@@ -357,6 +361,29 @@ def pileup_cooler_stream(
     return mean, counts
 
 
+def _read_expected(source, resolution):
+    import pandas as pd
+
+    table = pd.read_csv(source, sep="\t", dtype={"region1": str, "region2": str},
+                        keep_default_na=False,
+                        na_values={"balanced.avg": ["", "NA", "NaN", "nan", "N/A", "<NA>"]})
+    missing = {"region1", "region2", "dist", "balanced.avg"} - set(table)
+    if missing:
+        raise ValueError("missing expected columns: " + ", ".join(sorted(missing)))
+    dist = pd.to_numeric(table["dist"], errors="raise")
+    if not np.isfinite(dist).all() or (dist < 0).any() or (dist % 1 != 0).any():
+        raise ValueError("expected dist must be a nonnegative integer in bins")
+    table["dist"] = dist
+    table["balanced.avg"] = pd.to_numeric(table["balanced.avg"], errors="raise")
+    for key in ("resolution", "binsize", "bin_size"):
+        if key in table and not (pd.to_numeric(table[key]) == resolution).all():
+            raise ValueError("expected resolution disagrees with Cooler bin size")
+    if "dist_bp" in table:
+        if not (pd.to_numeric(table["dist_bp"]) == dist * float(resolution)).all():
+            raise ValueError("expected dist_bp disagrees with Cooler bin size")
+    return table
+
+
 def pileup(
     contact_map,
     features,
@@ -374,13 +401,13 @@ def pileup(
         raise ValueError("unknown backend")
     c = cooler.Cooler(str(contact_map))
     res = c.binsize
-    if not res or flank < 0 or flank % res:
+    if not res or type(flank) is not int or flank < 0 or flank % res:
         raise ValueError("fixed bins and aligned flank required")
     if normalization not in ("raw", "balanced", "oe") or (normalization == "oe") != (
         expected is not None
     ):
         raise ValueError("supply expected only and always for oe")
-    table = pd.read_csv(expected, sep="\t") if expected is not None else None
+    table = _read_expected(expected, res) if expected is not None else None
     df = pd.read_csv(
         features,
         sep="\t",
