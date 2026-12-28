@@ -6,6 +6,8 @@ import numpy as np
 from scipy.sparse import issparse
 
 name = "libhic_pileup.dylib" if sys.platform == "darwin" else "libhic_pileup.so"
+if sys.platform == "win32":
+    name = "hic_pileup.dll"
 import sysconfig
 
 local = (
@@ -475,6 +477,26 @@ def pileup(
         threads=threads,
         backend=backend,
     )
+
+
+def plot(result, path=None, *, ax=None, cmap="magma", **kwargs):
+    """Plot a mean matrix, optionally saving a figure. Requires hicpileup[plot]."""
+    import matplotlib.pyplot as plt
+
+    mean = np.asarray(result["mean"])
+    if mean.ndim != 2:
+        raise ValueError("select a single group to plot")
+    if ax is None:
+        _, ax = plt.subplots(figsize=(5, 4), layout="constrained")
+    limit = (float(result["flank"]) + float(result["resolution"]) / 2) / 1000
+    im = ax.imshow(mean, extent=(-limit, limit, limit, -limit),
+                   interpolation="nearest", cmap=cmap, **kwargs)
+    ax.set(xlabel="Anchor 2 offset (kb)", ylabel="Anchor 1 offset (kb)",
+           title=f'{int(result["n_pairs"]):,} windows')
+    ax.figure.colorbar(im, ax=ax, label=str(result["normalization"]))
+    if path is not None:
+        ax.figure.savefig(path, dpi=180)
+    return ax
 
 
 def main():

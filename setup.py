@@ -10,7 +10,8 @@ class CargoBuild(build_ext):
         output = Path(self.get_ext_fullpath(ext.name))
         output.parent.mkdir(parents=True, exist_ok=True)
         suffix = ".dylib" if sys.platform == "darwin" else ".so"
-        shutil.copyfile("target/release/libhic_pileup" + suffix, output)
+        binary = "hic_pileup.dll" if sys.platform == "win32" else "libhic_pileup" + suffix
+        shutil.copyfile(Path("target/release") / binary, output)
 
 
 setup(

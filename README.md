@@ -1,4 +1,4 @@
-# RustPileup 0.1.5
+# RustPileup 0.2.0
 
 Fixed-window cis contact aggregation. The Python adapter reads one chromosome at a time. Explicit min_diag >= 0 selects indexed upper-triangle reads for symmetric-upper files. Other cases materialize both triangles. The Rust core searches each CSR row once per window then scans the interval. Python threads call the shared library via ctypes with private accumulators. The output retains the mean and per-pixel valid counts. No stack of individual windows is saved.
 
@@ -7,7 +7,7 @@ Fixed-window cis contact aggregation. The Python adapter reads one chromosome at
 See the [benchmark protocol and limitations](benchmarks/LARGE.md). The plot covers single-threaded aggregate means on two chromosomes.
 
 ## Installation
-Use Python 3.10+ with Rust stable and Cargo on PATH. From the source directory run `python -m pip install .`. The v0.1.5 release wheel is tested on Linux x86-64 CPython 3.12 only. Other platforms need a source build. Windows is unsupported.
+Use Python 3.10+ with Rust stable and Cargo on PATH. From the source directory run `python -m pip install .`. The v0.2.0 release wheel is tested on Linux x86-64 CPython 3.12 only. Other platforms need a source build. macOS and Windows source builds are experimental and unverified.
 
 ## Usage
 ```sh
@@ -87,3 +87,7 @@ Copy `ci/tests.yml` to `.github/workflows/tests.yml` to enable Linux wheel tests
 Region names are strings, including numeric chromosome names. Use identical names in the Cooler, BEDPE and expected table. Distances in `dist` are nonnegative integers in bins. The optional columns `resolution`, `binsize` and `bin_size` must equal the Cooler bin size in bp. If present, `dist_bp` must equal `dist` times that bin size. A four-column expected table cannot establish resolution or assembly. Verify these, the weights and the sample independently.
 
 The [original v0.1.4 measurements](benchmarks/measured/) are included for audit. Run `python benchmarks/large_suite.py benchmarks/measured` from the repository root to recheck the archived comparisons without downloading inputs. Use a fresh directory for independent timing.
+
+## Plotting
+
+Install from source with `python -m pip install ".[plot]"`. Use `hp.plot(result, "mean.png")` or pass a Matplotlib axis. See [the mouse contact example](examples/loops.ipynb). Run `python benchmarks/fetch.py` first.

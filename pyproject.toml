@@ -4,11 +4,18 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hicpileup"
-version = "0.1.5"
+version = "0.2.0"
 requires-python = ">=3.10"
 dependencies = ["numpy","scipy","pandas","cooler","h5py"]
 license = {file = "LICENSE"}
 description = "Fixed-window cis Hi-C and Micro-C aggregation with a Rust CSR kernel"
+readme = "README.md"
+[project.urls]
+Repository = "https://github.com/hlhlbb/RustPileup"
+Issues = "https://github.com/hlhlbb/RustPileup/issues"
+[project.optional-dependencies]
+plot = ["matplotlib>=3.6"]
+test = ["cooltools==0.7.1","matplotlib>=3.6"]
 [project.scripts]
 hicpileup = "hicpileup:main"
 [tool.setuptools]
