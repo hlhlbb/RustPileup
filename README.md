@@ -1,13 +1,24 @@
-# RustPileup 0.3.0
+# RustPileup 0.4.0
 
-Fixed-window cis contact aggregation. The Python adapter reads one chromosome at a time. Explicit min_diag >= 0 selects indexed upper-triangle reads for symmetric-upper files. Other cases materialize both triangles. The Rust core searches each CSR row once per window then scans the interval. Python threads call the shared library via ctypes with private accumulators. The output retains the mean and per-pixel valid counts. No stack of individual windows is saved.
+Fixed-window cis contact aggregation. The Python adapter reads one chromosome at a time. Explicit min_diag >= 0 selects indexed upper-triangle reads for symmetric-upper files. Other cases materialize both triangles. The Rust core searches CSR rows and assigns disjoint output rows to scoped Rust threads. The output retains the mean and per-pixel valid counts. No stack of individual windows is saved.
 
 ![HFF 1 kb benchmark comparing elapsed time and peak RSS](benchmarks/HFF.png)
 
-See the [benchmark protocol and limitations](benchmarks/LARGE.md). The plot covers single-threaded aggregate means on two chromosomes.
+See the [benchmark protocol and limitations](benchmarks/LARGE.md). The v0.1.4 plot covers single-threaded aggregate means on two chromosomes.
+
+## Quick start
+
+With Python 3.10+ and Rust stable, run from the repository root:
+
+```sh
+python -m pip install ".[plot]"
+python benchmarks/fetch.py
+hicpileup data/Scc1-control.10000.cool data/CH12_loops_Rao.bed result.npz --flank 100000 --min-diag 2 --threads 4
+python -c 'import numpy as np, hicpileup as hp; hp.plot(np.load("result.npz"), "mean.png")'
+```
 
 ## Installation
-Use Python 3.10+ with Rust stable and Cargo on PATH. From the source directory run `python -m pip install .`. The v0.3.0 release wheel is tested on Linux x86-64 CPython 3.12 only. Other platforms need a source build. macOS and Windows source builds are experimental and unverified.
+Use Python 3.10+ with Rust stable and Cargo on PATH. From the source directory run `python -m pip install .`. The v0.4.0 release wheel is tested on Linux x86-64 CPython 3.12 only. Other platforms need a source build. macOS and Windows source builds are experimental and unverified.
 
 ## Usage
 ```sh
@@ -101,3 +112,9 @@ hicpileup map.cool sites.bed sites.npz --format bed --flank 10000 --group-col 4 
 Python equivalents are `feature_format="bed", groupby=4, orient=True`. Group columns are **one-based** annotations after BED3 or BEDPE6. Inputs are tab-separated without headers. BED places a midpoint on both axes. Negative BED6 strand reverses both axes. BEDPE columns 9 and 10 independently reverse rows and columns for minus strands. Only + and - are accepted with orientation enabled. Apply the signed diagonal mask before reversal. Omit the mask for a full diagonal BED window.
 
 Grouped output stores mean and valid_counts in (group, row, column) order with sorted string groups, group_sizes and a scalar total n_pairs. Groups containing only trans rows are omitted. Load with NumPy without pickle. The chromosome and native backends reuse a matrix across groups. Stream reads each group and orientation separately.
+
+## Rust row aggregation (0.4.0)
+
+For raw or balanced data with finite weights and no expected vector, record the valid span in each output row with two difference-array updates. Accumulate stored pixels only, subtract nonfinite entries from coverage, then reconstruct counts by prefix sums. With missing weights or O/E, fall back to checking each pixel. Each worker writes disjoint rows and visits pairs in input order. A single row or fewer than 64 pairs runs serially. Threads are capped by window width. Streaming remains single-threaded.
+
+The wide-window test uses the Scc1-KO inputs from [the benchmark protocol](benchmarks/LARGE.md), 160,430 candidate pairs and a 500 kb flank (101 × 101). Run `python benchmarks/v040.py /path/to/installed-030 /path/to/installed-040` with directories containing the installed Python module and extension. Keys in v040.json identify version and requested threads. Three fresh processes per case rotate order and include loading, parsing and aggregation. Results depend on sparsity and I/O.

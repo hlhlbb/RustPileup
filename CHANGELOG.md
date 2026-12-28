@@ -1,3 +1,18 @@
+# 0.4.0
+
+- Move parallel aggregation into Rust with disjoint row ownership.
+- Count implicit zeros by interval updates in eligible sparse windows. Retain pixel-level checks for O/E and missing weights.
+- Rebuild the Python module and Rust library together. The private kernel ABI changed.
+
+# 0.3.0
+
+- Add BED, optional strand reversal and one-based group columns.
+- Reuse one chromosome matrix for multiple groups in chromosome and native readers.
+
+# 0.2.0
+
+- Add plotting, mouse data notebook, package metadata and experimental Windows DLL handling.
+
 # 0.1.5
 
 - Preserve numeric chromosome labels when matching expected tables for O/E.

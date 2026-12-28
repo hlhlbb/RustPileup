@@ -22,11 +22,11 @@ lib = ctypes.CDLL(
         else Path(__file__).resolve().parents[1] / "target" / "release" / name
     )
 )
-f = lib.pileup_csr
+f = lib.pileup_csr_v4
 f.argtypes = (
     [ctypes.c_void_p] * 6
     + [ctypes.c_size_t] * 5
-    + [ctypes.c_int64]
+    + [ctypes.c_int64, ctypes.c_size_t]
     + [ctypes.c_void_p] * 2
 )
 f.restype = ctypes.c_int
@@ -108,6 +108,7 @@ def _pileup_csr(matrix, pairs, half_window, weights, expected, *, min_diag, thre
             half_window,
             int(use_expected),
             min_diag,
+            threads,
             sums.ctypes.data,
             counts.ctypes.data,
         )
@@ -115,17 +116,7 @@ def _pileup_csr(matrix, pairs, half_window, weights, expected, *, min_diag, thre
             raise ValueError(f"invalid input, Rust error {code}")
         return sums, counts
 
-    if threads == 1:
-        sums, counts = work(pairs)
-    else:
-        from concurrent.futures import ThreadPoolExecutor
-
-        with ThreadPoolExecutor(threads) as pool:
-            results = pool.map(work, np.array_split(pairs, min(threads, len(pairs))))
-            sums, counts = next(results)
-            for s, c in results:
-                sums += s
-                counts += c
+    sums, counts = work(pairs)
     mean = np.full_like(sums, np.nan)
     np.divide(sums, counts, out=mean, where=counts > 0)
     return mean, counts
