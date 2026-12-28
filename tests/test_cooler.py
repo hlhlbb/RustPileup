@@ -175,3 +175,25 @@ class TestCooler(unittest.TestCase):
                                                4, tile_bins=size)
                     np.testing.assert_allclose(got[0], ref[0], equal_nan=True)
                     np.testing.assert_array_equal(got[1], ref[1])
+
+    def test_compact_batches(self):
+        from hicpileup import _read_upper, pileup_csr
+        from scipy.sparse import csr_matrix
+
+        group = {
+            "indexes/bin1_offset": np.array([0, 1, 6, 6, 6, 8, 8]),
+            "pixels/bin2_id": np.array([0, 1, 2, 3, 4, 5, 4, 5]),
+            "pixels/count": np.arange(8),
+        }
+        for batch in (1, 2, 5, 7, 10):
+            m = _read_upper(group, 1, 5, batch)
+            np.testing.assert_array_equal(m.indptr, [0, 4, 4, 4, 5])
+            np.testing.assert_array_equal(m.indices, [0, 1, 2, 3, 3])
+            np.testing.assert_array_equal(m.data, [1, 2, 3, 4, 6])
+            self.assertEqual(_read_upper(group, 2, 4, batch).nnz, 0)
+        # Public CSR callers retain their own unsorted, duplicate entries.
+        m = csr_matrix(([1., 2., 3.], [1, 0, 1], [0, 3, 3]), shape=(2, 2))
+        mean, _ = pileup_csr(m, [[0, 1]], 0)
+        self.assertEqual(mean[0, 0], 4)
+        np.testing.assert_array_equal(m.indices, [1, 0, 1])
+        np.testing.assert_array_equal(m.data, [1, 2, 3])

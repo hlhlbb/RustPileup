@@ -33,6 +33,11 @@ f.restype = ctypes.c_int
 def pileup_csr(
     matrix, pairs, half_window, weights=None, expected=None, *, min_diag=None, threads=1
 ):
+    return _pileup_csr(matrix, pairs, half_window, weights, expected,
+                       min_diag=min_diag, threads=threads, owned=False)
+
+
+def _pileup_csr(matrix, pairs, half_window, weights, expected, *, min_diag, threads, owned):
     if (
         not issparse(matrix)
         or matrix.format != "csr"
@@ -58,7 +63,7 @@ def pileup_csr(
         raise ValueError("invalid min_diag")
     if matrix.dtype.kind not in "fiu":
         raise TypeError("real matrix required")
-    matrix = matrix.astype(np.float64, copy=True)
+    matrix = matrix.astype(np.float64, copy=not owned)
     matrix.check_format(full_check=True)
     matrix.sum_duplicates()
     matrix.sort_indices()
@@ -119,6 +124,37 @@ def pileup_csr(
     return mean, counts
 
 
+def _read_upper(group, lo, hi, batch=262144):
+    """Compact cis pixels into owned CSR buffers, including split and empty rows."""
+    from scipy.sparse import csr_matrix
+
+    ptr = group["indexes/bin1_offset"][lo:hi+1].astype(np.int64)
+    columns, counts = group["pixels/bin2_id"], group["pixels/count"]
+    capacity = int(ptr[-1] - ptr[0])
+    dtype = np.int32 if max(capacity, hi-lo) <= np.iinfo(np.int32).max else np.int64
+    indices = np.empty(capacity, dtype=dtype)
+    data = np.empty(capacity, dtype=np.float64)
+    compact = np.zeros_like(ptr)
+    used = 0
+    first = 0
+    for start in range(int(ptr[0]), int(ptr[-1]), batch):
+        stop = min(start + batch, int(ptr[-1]))
+        col = columns[start:stop]
+        keep = (col >= lo) & (col < hi)
+        prefix = np.empty(len(col)+1, dtype=np.int64)
+        prefix[0] = 0
+        np.cumsum(keep, out=prefix[1:])
+        # Every row boundary in this batch maps to its retained pixel count.
+        last = np.searchsorted(ptr, stop, side="right")
+        compact[first:last] = used + prefix[ptr[first:last]-start]
+        first = last
+        end = used + int(prefix[-1])
+        indices[used:end] = col[keep] - lo
+        data[used:end] = counts[start:stop][keep]
+        used = end
+    return csr_matrix((data[:used], indices[:used], compact), shape=(hi-lo, hi-lo))
+
+
 def pileup_cooler(
     uri,
     chromosome,
@@ -139,26 +175,13 @@ def pileup_cooler(
     # For a signed nonnegative cutoff the kernel never queries the lower triangle.
     # Read contiguous rows once and remove contacts outside this chromosome.
     if min_diag is not None and min_diag >= 0 and clr.storage_mode == "symmetric-upper":
-        from scipy.sparse import csr_matrix
-
         lo, hi = map(int, clr.extent(chromosome))
         with clr.open() as group:
-            ptr = group["indexes/bin1_offset"][lo : hi + 1].astype(np.int64)
-            sl = slice(int(ptr[0]), int(ptr[-1]))
-            cols = group["pixels/bin2_id"][sl].astype(np.int64) - lo
-            vals = group["pixels/count"][sl]
-        ptr -= ptr[0]
-        keep = (cols >= 0) & (cols < hi - lo)
-        offset = np.empty(len(cols) + 1, dtype=np.int64)
-        offset[0] = 0
-        np.cumsum(keep, out=offset[1:])
-        matrix = csr_matrix(
-            (vals[keep], cols[keep], offset[ptr]), shape=(hi - lo, hi - lo)
-        )
+            matrix = _read_upper(group, lo, hi)
     else:
         matrix = clr.matrix(balance=False, sparse=True).fetch(chromosome).tocsr()
     weights = clr.bins().fetch(chromosome)["weight"].to_numpy() if balance else None
-    return pileup_csr(
+    return _pileup_csr(
         matrix,
         pairs,
         half_window,
@@ -166,6 +189,7 @@ def pileup_cooler(
         expected,
         min_diag=min_diag,
         threads=threads,
+        owned=True,
     )
 
 
